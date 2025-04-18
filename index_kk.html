@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>TensorFlow.js Example</title>
+	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script> -->
+
+	<!-- Import @tensorflow/tfjs or @tensorflow/tfjs-core -->
+	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js"> </script> -->
+
+	<!-- Adds the WASM backend to the global backend registry -->
+	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm/dist/tf-backend-wasm.js"></script> -->
+
+	<!-- Adds the WebGL backend to the global backend registry -->
+	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script> -->
+
+	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite/dist/tf-tflite.min.js"></script> -->
+
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js"></script>
+
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.6/dist/tf-tflite.min.js"></script>
+
+	<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+
+</head>
+
+<body>
+	<h1>TensorFlow.js Keras Model Inference</h1>
+	<canvas id="imageCanvas" style="display: none;"></canvas>
+
+	<script>
+		/*
+		class GlobalResponseNorm extends tf.layers.Layer {
+			constructor(eps = 1e-6, config = {}) {
+				super(config);
+				this.eps = eps;
+			}
+
+			build(inputShape) {
+				// 获取通道数
+				const channels = inputShape[inputShape.length - 1];
+				// 为 beta 和 gamma 初始化权重
+				this.beta = this.addWeight('beta', [1, 1, 1, channels], 'float32');
+				this.gamma = this.addWeight('gamma', [1, 1, 1, channels], 'float32');
+			}
+
+			call(input) {
+				// 计算欧几里得范数
+				const gx = tf.norm(input, 'euclidean', [1, 2], true);
+				// 归一化
+				const nx = gx.div(tf.mean(gx, -1, true).add(this.eps));
+				// 返回归一化后的结果
+				return this.gamma.mul(input.mul(nx)).add(this.beta).add(input);
+			}
+
+			// 添加 static className 属性，TensorFlow.js 用这个属性来识别层
+			static get className() {
+				return 'GlobalResponseNorm';
+			}
+		}
+
+		// 注册自定义层
+		tf.serialization.registerClass(GlobalResponseNorm);*/
+
+		class TagManager {
+			constructor(tag_filename) {
+				this.tag_filename = tag_filename;
+			}
+
+			async LoadTags() {
+				const tagDataset = tf.data.csv(this.tag_filename, {
+					hasHeader: true,
+				})
+				this.tagDataset = await tagDataset.toArray();
+				console.log(`Loaded ${this.tagDataset.length} tags.`);
+			}
+
+			GetTopKClasses(values, topK) {
+				const valuesAndIndices = [];
+				for (let i = 0; i < values.length; i++) {
+					valuesAndIndices.push({ value: values[i], index: i });
+				}
+				valuesAndIndices.sort((a, b) => {
+					return b.value - a.value;
+				});
+				const topkValues = new Float32Array(topK);
+				const topkIndices = new Int32Array(topK);
+				for (let i = 0; i < topK; i++) {
+					topkValues[i] = valuesAndIndices[i].value;
+					topkIndices[i] = valuesAndIndices[i].index;
+				}
+
+				const topClassesAndProbs = [];
+				for (let i = 0; i < topkIndices.length; i++) {
+					topClassesAndProbs.push({
+						className: this.tagDataset[topkIndices[i]].name,
+						probability: topkValues[i]
+					})
+				}
+				return topClassesAndProbs;
+			}
+		}
+
+		class ONNXModel {
+			constructor(model_path, input_shape, output_shape) {
+				this.model_path = model_path;
+				this.input_shape = input_shape;
+				this.output_shape = output_shape;
+
+				this.cacheCanvas = document.createElement('canvas');
+
+				ort.env.wasm.numThreads = 4;
+				this.opt = {
+					executionProviders: [{
+						name: "wasm",
+						preferredLayout: "NHWC"
+					}],
+					// enableProfiling: false,
+					// enableMemPattern: false,
+					// enableCpuMemArena: false,        
+					// extra: {
+					// 	session: {
+					// 		disable_prepacking: "1",
+					// 		use_device_allocator_for_initializers: "1",
+					// 		use_ort_model_bytes_directly: "1",
+					// 		use_ort_model_bytes_for_initializers: "1",
+					// 		disable_cpu_ep_fallback: "0",
+					// 	}
+					// },
+					// freeDimensionOverrides: { batch_size: 1, },
+				};
+
+				console.log("Using onnx runtime.");
+			}
+
+			async LoadModel(shouldWarmup) {
+				console.error("Model loading...");
+
+				let startTime = performance.now();
+				const session = await ort.InferenceSession.create(this.model_path, this.opt);
+				let endTime = performance.now();
+				let duration = endTime - startTime;
+				console.log(`加载模型耗时: ${duration} 毫秒`);
+
+				this.session = session;
+				console.log("Loaded model done.");
+
+				if (shouldWarmup) {
+					console.log("Warm up...");
+					const inputData = new Float32Array(this.input_shape[0] * this.input_shape[1] * this.input_shape[2] * this.input_shape[3]);
+					await this.Predict(inputData);
+				}
+			}
+
+			async Predict(inputData) {
+				const tensor = new ort.Tensor('float32', inputData, this.input_shape);
+				let feeds = {}
+				feeds[model.session.inputNames[0]] = tensor
+
+				let startTime = performance.now();
+				const output = await this.session.run(feeds);
+				let endTime = performance.now();
+				let duration = endTime - startTime;
+				console.log(`模型执行耗时: ${duration} 毫秒`);
+
+				console.log("Got: ", output);
+
+				return output.predictions_sigmoid.cpuData;
+			}
+
+			async NewTensorFromImage(image) {
+				const self = this;
+				const img = new Image();
+				// 当图像加载完成时执行
+				const floatArray = await new Promise((resolve, reject) => {
+					img.onload = function () {
+						// 动态创建 canvas 元素
+						const ctx = self.cacheCanvas.getContext('2d');
+
+						// 设置 canvas 尺寸为图像的尺寸
+						const targetHeight = self.input_shape[1];
+						const targetWidth = self.input_shape[2];
+						const imgWidth = image.width;
+						const imgHeight = image.height;
+						self.cacheCanvas.width = targetWidth;
+						self.cacheCanvas.height = targetHeight;
+
+						// 计算图像的宽高比
+						const imgRatio = imgWidth / imgHeight;
+						const targetRatio = targetWidth / targetHeight;
+
+						let scaleWidth, scaleHeight, offsetX = 0, offsetY = 0;
+
+						if (imgRatio > targetRatio) {
+							// 图像比目标宽，按宽度缩放，垂直居中
+							scaleWidth = targetWidth;
+							scaleHeight = targetWidth / imgRatio;
+							offsetY = (targetHeight - scaleHeight) / 2; // 上下填充
+						} else {
+							// 图像比目标高，按高度缩放，水平居中
+							scaleHeight = targetHeight;
+							scaleWidth = targetHeight * imgRatio;
+							offsetX = (targetWidth - scaleWidth) / 2; // 左右填充
+						}
+
+						// 填充背景色（白色）
+						ctx.fillStyle = 'white';
+						ctx.fillRect(0, 0, targetWidth, targetHeight);
+
+						// 将图像绘制到 canvas 上，并根据计算好的缩放和偏移来确保 letterbox
+						ctx.drawImage(image, 0, 0, imgWidth, imgHeight, offsetX, offsetY, scaleWidth, scaleHeight);
+
+						// 获取图像的像素数据
+						const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+
+						// 获取像素数据的数组 (每个像素有4个值：R, G, B, A)
+						const data = imageData.data;
+
+						// 创建一个 Float32Array 来存储 RGB 数据
+						const floatArray = new Float32Array(targetWidth * targetHeight * 3); // 每个像素3个值 (R, G, B)
+
+						// 遍历像素数据并转换为 float 类型的 RGB 数据
+						let index = 0;
+						for (let i = 0; i < data.length; i += 4) {
+							const r = data[i];
+							const g = data[i + 1];
+							const b = data[i + 2];
+
+							// 将 BGR 值存储到 Float32Array 中
+							floatArray[index++] = b;
+							floatArray[index++] = g;
+							floatArray[index++] = r;
+						}
+
+						// 输出 Float32Array 内容
+						// console.log(floatArray);
+						resolve(floatArray);
+					};
+					img.src = image.src;
+				});
+
+				return floatArray;
+			}
+
+		}
+
+		class TFModel {
+			PerferBackend = "cpu"; // wasm, webgl
+			PerferThreadsCount = 4;
+			ProductionMode = false;
+
+			constructor(model_path) {
+				this.model_path = model_path;
+
+				if (this.ProductionMode) {
+					tf.enableProdMode();
+				}
+				if (this.PerferBackend == "wasm") {
+					tf.wasm.setThreadsCount(this.PerferThreadsCount);
+				}
+				console.log("Using Tensorflow.js version: ", tf.version.tfjs);
+			}
+
+			GetInputShape() {
+				var inputShape = this.model.inputs[0].shape;
+				if (inputShape[0] <= 0) {
+					console.error(`Error] Input shape of model is incorrected. Got ${inputShape[0]}`)
+				}
+				inputShape[0] = 1; // batch
+				return inputShape;
+			}
+
+			GetOutputShape() {
+				var outputShape = this.model.outputs[0].shape;
+				return outputShape;
+			}
+
+			// 加载模型
+			async LoadModel(shouldWarmup) {
+				await tf.setBackend(this.PerferBackend);
+
+				const usedBackend = tf.getBackend();
+				console.log("Using backend: ", usedBackend);
+
+				if (usedBackend == "wasm") {
+					console.log("Using threads: ", tf.wasm.getThreadsCount());
+				}
+
+				if (usedBackend == "webgl") {
+					console.log("Support float32: ", tf.ENV.getBool('WEBGL_RENDER_FLOAT32_CAPABLE'))
+				}
+
+				var model = null;
+				if (this.model_path.endsWith(".json")) {
+					console.log("Loading tensorflow.js model...");
+					// model = await tf.loadGraphModel(this.model_path);
+					model = await tf.loadLayersModel(this.model_path);
+				} else if (this.model_path.endsWith(".tflite")) {
+					console.log("Loading tflite model...");
+					model = await tflite.loadTFLiteModel(this.model_path, {
+						enableProfiling: true,
+						numThreads: this.PerferThreadsCount
+					});
+				}
+				console.log('Model loaded:', model);
+				console.log("Model input: ", model.inputs[0].shape)
+
+				this.model = model;
+
+				if (shouldWarmup) {
+					const inputShape = this.GetInputShape()
+					const inputTensor = tf.zeros(inputShape);
+					console.log("Warm up...");
+					await this.Predict(inputTensor);
+					inputTensor.dispose();
+				}
+				console.log("Loaded model done.");
+				console.log(this.model);
+				// console.log(this.model.summary());
+			}
+
+			// 进行推理
+			async Predict(inputTensor) {
+				let startTime = performance.now();
+
+				// 获取模型的预测结果
+				const prediction = this.model.predict(inputTensor);
+				const data = Array.from(prediction.dataSync());
+				console.log("datasync: ", data);
+
+				console.log("Got result: ", prediction.shape);
+				console.log(prediction)
+
+				// 打印预测结果
+				prediction.print();
+
+				// return prediction;
+
+				// const data = await prediction.data();
+				prediction.dispose();
+
+				let endTime = performance.now();
+				let duration = endTime - startTime;
+				console.log(`模型执行耗时: ${duration} 毫秒`);
+
+				return data;
+			}
+
+		}
+
+		class TImage {
+			static async LoadFile(imageUrl) {
+				// 使用 fetch API 获取图像数据
+				const response = await fetch(imageUrl);
+
+				// 确保图像加载成功
+				if (!response.ok) {
+					throw new Error('Image loading failed');
+				}
+
+				// 获取图像数据并转化为 Blob
+				const imageBlob = await response.blob();
+
+				// 创建一个 URL 用于加载图像
+				const imageObjectUrl = URL.createObjectURL(imageBlob);
+
+				// 创建 HTMLImageElement 并加载图像
+				const img = new Image();
+				img.src = imageObjectUrl;
+
+				// 等待图像加载完成
+				await new Promise((resolve) => {
+					img.onload = resolve;
+				});
+
+				return img;
+			}
+
+			static async LoadTensor(imageUrl, resize) {
+				const img = await this.LoadFile(imageUrl);
+
+				// 使用 tf.browser.fromPixels 将图像转换为 Tensor
+				const tensor = tf.browser.fromPixels(img);
+
+				const resizedTensor = tf.image.resizeBilinear(tensor, resize); // 假设模型输入尺寸是 224x224
+
+				// 将 RGB 转换为 BGR
+				const bgrTensor = resizedTensor.reverse(2); // 交换颜色通道
+
+				const finalTensor = bgrTensor.expandDims(0).toFloat();
+
+				console.log("Loaded image: ", finalTensor.shape); // 打印图像的 Tensor 形状
+				return finalTensor;
+			}
+		}
+
+		// let model = new Model('models/cvt.tflite', "assets/selected_tags.csv");
+		// let model = new Model('models/wd-v1-4-convnextv2-tagger-v2-db2022_126_dy.tflite', "assets/selected_tags.csv");
+		// let model = new Model('models/cartoongan_fp16.tflite', "assets/selected_tags.csv");
+		let model = new ONNXModel("models/dynamic_quat.onnx", [1, 448, 448, 3], [1, 9083]);
+		let tags = new TagManager("assets/selected_tags.csv") 
+
+		let img = null;
+		let pred = null;
+		let inputTensor = null;
+
+		async function main() {
+			await model.LoadModel(true);
+			await tags.LoadTags();
+			console.log("ready...");
+
+			// const [batch, height, width, channel] = model.GetInputShape()
+			// inputTensor = await TImage.LoadTensor("assets/img.jpg", [height, width]);
+
+			img = await TImage.LoadFile("assets/img.jpg");
+			inputTensor = await model.NewTensorFromImage(img);
+
+			pred = await model.Predict(inputTensor);
+
+			console.log(tags.GetTopKClasses(pred, 20));
+
+			console.log("Done.");
+		}
+
+		main();
+	</script>
+</body>
+
+</html>

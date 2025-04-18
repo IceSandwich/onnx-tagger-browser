@@ -1,0 +1,154 @@
+<!-- <!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Document</title>
+
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-cpu"></script>
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.8/dist/tf-tflite.min.js"></script>
+	<script>
+
+		const MODEL_PATH = "models/wd-v1-4-convnextv2-tagger-v2-db2022_126_dy.tflite"
+		objectDetector = tflite.loadTFLiteModel(MODEL_PATH);
+
+		// Input tensor of size 448x448.
+		let input = tf.image.resizeBilinear(tf.browser.fromPixels(frame), [448, 448]);
+		input = tf.cast(tf.expandDims(input), 'int32');
+
+		// Run the inference and get the output tensors.
+		let result = await objectDetector.predict(input);
+
+		// Interpret the output tensors to get box coordinates, classes, scores, and no. of detections respectively.
+		let boxes = Array.from(await result[Object.keys(result)[0]].data());
+		let classes = Array.from(await result[Object.keys(result)[1]].data())
+		let scores = Array.from(await result[Object.keys(result)[2]].data())
+		let n = Array.from(await result[Object.keys(result)[3]].data())
+	</script>
+</head>
+<body>
+	Hello world!
+</body>
+</html> -->
+
+<!DOCTYPE html>
+<html>
+
+<head>
+	<title>TFLite Image Tagger</title>
+	<style>
+		body {
+			font-family: sans-serif;
+		}
+
+		#imageCanvas {
+			max-width: 500px;
+			max-height: 500px;
+			border: 1px solid black;
+		}
+
+		#results {
+			margin-top: 20px;
+		}
+	</style>
+</head>
+
+<body>
+	<h1>TFLite Image Tagger</h1>
+
+	<input type="file" id="imageInput" accept="image/*">
+	<canvas id="imageCanvas" style="display: none;"></canvas>
+
+	<div id="results">
+		<h2>识别结果:</h2>
+		<ul id="predictionList"></ul>
+	</div>
+
+	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite"></script> -->
+
+	<!-- Import @tensorflow/tfjs-core -->
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+	<!-- Adds the CPU backend -->
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-cpu"></script>
+	<!--
+	Import @tensorflow/tfjs-tflite
+
+	Note that we need to explicitly load dist/tf-tflite.min.js so that it can
+	locate WASM module files from their default location (dist/).
+	-->
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite/dist/tf-tflite.min.js"></script>
+
+	<script>
+		const demo = async () => {
+			console.log("Running...");
+			const ImageSize = 448
+
+			// 加载 TFLite 模型
+			const model = await tflite.loadTFLiteModel("models/wd-v1-4-convnextv2-tagger-v2-db2022_126_dy.tflite"); // 确保 model.tflite 文件在同一目录下或提供正确的路径
+
+			model.predict(tf.zeros([1, ImageSize, ImageSize, 3])).dispose();
+
+			/*
+
+			const imageCanvas = document.getElementById('imageCanvas');
+			const predictionList = document.getElementById('predictionList');
+			const ctx = imageCanvas.getContext('2d');
+
+			// 从服务器加载图像
+			const img = new Image();
+			img.onload = async () => {
+				// 设置 Canvas 尺寸与图像尺寸一致
+				imageCanvas.width = img.width;
+				imageCanvas.height = img.height;
+				ctx.drawImage(img, 0, 0, img.width, img.height);
+
+				// 准备模型输入
+				const imageData = ctx.getImageData(0, 0, img.width, img.height);
+				const tensor = tf.browser.fromPixels(imageData);
+
+				// 模型需要进行预处理，例如归一化、调整尺寸等。
+				// 这部分需要根据你的模型训练时的预处理方式进行调整。
+				// 假设你的模型期望输入是 [1, height, width, 3] 的 float32 张量，
+				// 并且像素值在 0 到 1 之间。
+
+				const resizedTensor = tf.image.resizeBilinear(tensor, [448, 448]); // 假设模型输入尺寸是 224x224
+				const normalizedTensor = resizedTensor.div(255.0).expandDims(0); // 归一化并添加批次维度
+
+				// 进行预测
+				const predictions = await model.predict(normalizedTensor).data();
+
+				// 获取标签（假设你有一个标签列表 labels.json）
+				// const labels = await fetch('labels.json').then(res => res.json());
+
+				// // 获取前 k 个预测结果
+				// const k = 5; // 例如，选取前 5 个概率最高的标签
+				// const topKIndices = Array.from(predictions)
+				// 	.map((p, i) => ({ probability: p, index: i }))
+				// 	.sort((a, b) => b.probability - a.probability)
+				// 	.slice(0, k)
+				// 	.map(item => item.index);
+
+				// predictionList.innerHTML = '';
+				// topKIndices.forEach(index => {
+				// 	const listItem = document.createElement('li');
+				// 	listItem.textContent = `${labels[index]}: ${(predictions[index] * 100).toFixed(2)}%`;
+				// 	predictionList.appendChild(listItem);
+				// });
+				console.log("Result:", predictions)
+
+				// 清理 tensor
+				tensor.dispose();
+				resizedTensor.dispose();
+				normalizedTensor.dispose();
+			};
+			img.src = 'assets/img.jpg'; // 替换为你的图像路径
+			*/
+		};
+
+		demo();
+	</script>
+</body>
+
+</html>
