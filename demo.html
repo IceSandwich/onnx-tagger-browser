@@ -88,6 +88,7 @@
 	<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script> -->
 
 	<!-- <script src="model.js"></script> -->
+	 <script src="worker_group.js"></script>
 	<script>
 		async function NewTensorFromImageURL(imageURL, targetWidth, targetHeight) {
 			const img = new Image();
@@ -194,42 +195,53 @@
 		const timeTakenDiv = document.getElementById('time-taken');
 		const modelStatus = document.getElementById("model-status");
 
-		const worker = new Worker("worker.js");
-		worker.postMessage({
-			type: "init",
-			data: {
+		const workerGroup = new WorkerGroup(
+			"worker.js",
+			2,
+			{
 				tag_filename: "assets/selected_tags.csv",
-				model: "models/dynamic_quat.onnx",
+				model: "models/slim.onnx",
 				input_shape: [1, 448, 448, 3],
 				output_shape: [1, 9083],
 				model_opts: {
 					wasmPaths: (new URL(window.location.href)).origin + "/js/"
 				}
-			}
-		})
-		worker.onmessage = (e) => {
-			const { type, time, result } = e.data;
+			},
+			(initTimes) => {
+				let loadDuration = 0, warmupDuration = 0;
+				initTimes.forEach((time) => {
+					loadDuration += time.loadDuration;
+					warmupDuration += time.warmupDuration;
+				});
 
-			if (type === 'ready') {
-				modelStatus.innerText = `模型加载完毕。初始化用时：${time.loadDuration} 毫秒，热身用时：${time.warmupDuration} 毫秒。`
+				modelStatus.innerText = `模型加载完毕。总共加载${initTimes.length}个模型，初始化用时：${loadDuration} 毫秒，热身用时：${warmupDuration} 毫秒。`
 			}
+		);
 
-			if (type === 'result') {
-				loadingDiv.style.display = 'none';
+		// const worker = new Worker("worker.js");
+		// worker.postMessage({
+		// 	type: "init",
+		// 	data: {
+		// 		tag_filename: "assets/selected_tags.csv",
+		// 		model: "models/slim.onnx",
+		// 		input_shape: [1, 448, 448, 3],
+		// 		output_shape: [1, 9083],
+		// 		model_opts: {
+		// 			wasmPaths: (new URL(window.location.href)).origin + "/js/"
+		// 		}
+		// 	}
+		// })
+		// worker.onmessage = (e) => {
+		// 	const { type, time, result } = e.data;
 
-				let html = '<table><tr><th>标签</th><th>概率</th><th>可视化</th></tr>';
-				for (const item of result) {
-					html += `<tr>
-				<td>${item.tag}</td>
-				<td>${(item.prob * 100).toFixed(2)}%</td>
-				<td><div class="bar" style="width: ${item.prob * 100}%;"></div></td>
-				</tr>`;
-				}
-				html += '</table>';
-				resultsDiv.innerHTML = html;
-				timeTakenDiv.innerText = `推理耗时：${time} 毫秒`;
-			}
-		}
+		// 	if (type === 'ready') {
+		// 		modelStatus.innerText = `模型加载完毕。初始化用时：${time.loadDuration} 毫秒，热身用时：${time.warmupDuration} 毫秒。`
+		// 	}
+
+		// 	if (type === 'result') {
+				
+		// 	}
+		// }
 		// let model = new ONNXModel("models/dynamic_quat.onnx", [1, 448, 448, 3], [1, 9083]);
 		// let tags = new TagManager("assets/selected_tags.csv");
 
@@ -278,10 +290,28 @@
 				loadingDiv.style.display = 'block';
 				const inputTensor = await NewTensorFromImageURL(event.target.result, 448, 448);
 
-				worker.postMessage({
-					type: "infer",
-					data: inputTensor
-				})
+				workerGroup.AddInferTask(inputTensor, (e) => {
+					loadingDiv.style.display = 'none';
+					console.log(e)
+					const result = e.data;
+					const time = e.time;
+
+					let html = '<table><tr><th>标签</th><th>概率</th><th>可视化</th></tr>';
+					for (const item of result) {
+						html += `<tr>
+					<td>${item.tag}</td>
+					<td>${(item.prob * 100).toFixed(2)}%</td>
+					<td><div class="bar" style="width: ${item.prob * 100}%;"></div></td>
+					</tr>`;
+					}
+					html += '</table>';
+					resultsDiv.innerHTML = html;
+					timeTakenDiv.innerText = `推理耗时：${time} 毫秒`;
+				});
+				// worker.postMessage({
+				// 	type: "infer",
+				// 	data: inputTensor
+				// })
 				// model.Predict(inputTensor).then((result) => {
 				// 	loadingDiv.style.display = 'none';
 
