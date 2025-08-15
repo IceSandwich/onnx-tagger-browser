@@ -82,6 +82,7 @@ class ONNXModel {
 				name: "wasm",
 				preferredLayout: "NHWC"
 			}],
+			graphOptimizationLevel: 'all',
 			// enableProfiling: true,
 			// enableMemPattern: false,
 			// enableCpuMemArena: false,        
@@ -147,24 +148,36 @@ class ONNXModel {
 
 let model = null;
 let tags = null;
+let workerId = null;
 
 // 模型加载逻辑
 let initPromise = null;
 
+function PostMessage(type, data, time) {
+	self.postMessage({
+		type: type,
+		data: data,
+		time: time,
+		worker_id: workerId
+	})
+}
+
 self.onmessage = async (e) => {
-	const {type, data} = e.data;
+	const {type, data, worker_id} = e.data;
 
 	if (type === 'init') {
+		workerId = worker_id;
 		model = new ONNXModel(data.model, data.input_shape, data.output_shape, data.model_opts);
 		tags = new TagManager(data.tag_filename);
 		initPromise = Promise.all([model.LoadModel(true), tags.LoadTags()]).then((values) => {
 			console.log('[Worker] 模型已加载');
 		
-			self.postMessage({type: 'ready', time: values[0]});
+			PostMessage('init', null, values[0]);
 		})
 	}
 
 	if (type === 'infer') {
+		console.log(`[Worker] 开始推理`);
 		// 确保模型已加载
 		await initPromise;
 
@@ -172,12 +185,9 @@ self.onmessage = async (e) => {
 		const pred = await model.Predict(data);
 		let endTime = performance.now();
 		let duration = endTime - startTime;
+		console.log(`[Worker] 模型推理耗时: ${duration} 毫秒`);
 
 		let ret = tags.GetOverThresh(pred);
-		self.postMessage({
-			type: 'result',
-			result: ret,
-			time: duration
-		})
+		PostMessage('infer', ret, duration);
 	}
 }
