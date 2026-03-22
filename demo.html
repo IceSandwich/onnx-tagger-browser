@@ -81,87 +81,10 @@
 		}
 	</style>
 
-	<!-- <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js"></script>
-
-	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.6/dist/tf-tflite.min.js"></script>
-
-	<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script> -->
-
-	<!-- <script src="model.js"></script> -->
-	 <script src="worker_group.js"></script>
-	<script>
-		async function NewTensorFromImageURL(imageURL, targetWidth, targetHeight) {
-			const img = new Image();
-			// 当图像加载完成时执行
-			const floatArray = await new Promise((resolve, reject) => {
-				img.onload = function () {
-					// 动态创建 canvas 元素
-					const cacheCanvas = document.createElement('canvas');
-					const ctx = cacheCanvas.getContext('2d');
-
-					// 设置 canvas 尺寸为图像的尺寸
-					const imgWidth = img.width;
-					const imgHeight = img.height;
-					cacheCanvas.width = targetWidth;
-					cacheCanvas.height = targetHeight;
-
-					// 计算图像的宽高比
-					const imgRatio = imgWidth / imgHeight;
-					const targetRatio = targetWidth / targetHeight;
-
-					let scaleWidth, scaleHeight, offsetX = 0, offsetY = 0;
-
-					if (imgRatio > targetRatio) {
-						// 图像比目标宽，按宽度缩放，垂直居中
-						scaleWidth = targetWidth;
-						scaleHeight = targetWidth / imgRatio;
-						offsetY = (targetHeight - scaleHeight) / 2; // 上下填充
-					} else {
-						// 图像比目标高，按高度缩放，水平居中
-						scaleHeight = targetHeight;
-						scaleWidth = targetHeight * imgRatio;
-						offsetX = (targetWidth - scaleWidth) / 2; // 左右填充
-					}
-
-					// 填充背景色（白色）
-					ctx.fillStyle = 'white';
-					ctx.fillRect(0, 0, targetWidth, targetHeight);
-
-					// 将图像绘制到 canvas 上，并根据计算好的缩放和偏移来确保 letterbox
-					ctx.drawImage(img, 0, 0, imgWidth, imgHeight, offsetX, offsetY, scaleWidth, scaleHeight);
-
-					// 获取图像的像素数据
-					const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-
-					// 获取像素数据的数组 (每个像素有4个值：R, G, B, A)
-					const data = imageData.data;
-
-					// 创建一个 Float32Array 来存储 RGB 数据
-					const floatArray = new Float32Array(targetWidth * targetHeight * 3); // 每个像素3个值 (R, G, B)
-
-					// 遍历像素数据并转换为 float 类型的 RGB 数据
-					let index = 0;
-					for (let i = 0; i < data.length; i += 4) {
-						const r = data[i];
-						const g = data[i + 1];
-						const b = data[i + 2];
-
-						// 将 BGR 值存储到 Float32Array 中
-						floatArray[index++] = b;
-						floatArray[index++] = g;
-						floatArray[index++] = r;
-					}
-
-					// 输出 Float32Array 内容
-					// console.log(floatArray);
-					resolve(floatArray);
-				};
-				img.src = imageURL;
-			});
-
-			return floatArray;
-		}
-	</script>
+	<script src="worker_group.js"></script>
+	<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js"></script>
+	<script src="tag_manager.js"></script>
+	<script src="utils.js"></script>
 </head>
 
 <body>
@@ -195,61 +118,33 @@
 		const timeTakenDiv = document.getElementById('time-taken');
 		const modelStatus = document.getElementById("model-status");
 
-		const workerGroup = new WorkerGroup(
-			"worker.js",
-			2,
-			{
-				tag_filename: "assets/selected_tags.csv",
-				model: "models/slim.onnx",
-				input_shape: [1, 448, 448, 3],
-				output_shape: [1, 9083],
-				model_opts: {
-					wasmPaths: (new URL(window.location.href)).origin + "/js/"
-				}
-			},
-			(initTimes) => {
+		const workerGroup = new WorkerGroup("worker.js", 1);
+		let initTimes = [];
+		let initStartTime = performance.now();
+		workerGroup.Init({
+			tag_filename: "assets/selected_tags.csv",
+			model: "models/model.onnx", //dynamic_quat.onnx",
+			input_shape: [1, 448, 448, 3],
+			output_shape: [1, 9083],
+			model_opts: {
+				wasmPaths: (new URL(window.location.href)).origin + "/js/"
+			}
+		}, (time) => {
+			initTimes.push(time);
+			modelStatus.innerText = `[${initTimes.length} / ${workerGroup.GetPoolSize()}] 模型加载中...`;
+
+			if (initTimes.length == workerGroup.GetPoolSize()) {
 				let loadDuration = 0, warmupDuration = 0;
 				initTimes.forEach((time) => {
 					loadDuration += time.loadDuration;
 					warmupDuration += time.warmupDuration;
 				});
 
-				modelStatus.innerText = `模型加载完毕。总共加载${initTimes.length}个模型，初始化用时：${loadDuration} 毫秒，热身用时：${warmupDuration} 毫秒。`
+				var duration = performance.now() - initStartTime;
+
+				modelStatus.innerText = `模型加载完毕。总共加载${initTimes.length}个模型，用时：${duration} 毫秒。`
 			}
-		);
-
-		// const worker = new Worker("worker.js");
-		// worker.postMessage({
-		// 	type: "init",
-		// 	data: {
-		// 		tag_filename: "assets/selected_tags.csv",
-		// 		model: "models/slim.onnx",
-		// 		input_shape: [1, 448, 448, 3],
-		// 		output_shape: [1, 9083],
-		// 		model_opts: {
-		// 			wasmPaths: (new URL(window.location.href)).origin + "/js/"
-		// 		}
-		// 	}
-		// })
-		// worker.onmessage = (e) => {
-		// 	const { type, time, result } = e.data;
-
-		// 	if (type === 'ready') {
-		// 		modelStatus.innerText = `模型加载完毕。初始化用时：${time.loadDuration} 毫秒，热身用时：${time.warmupDuration} 毫秒。`
-		// 	}
-
-		// 	if (type === 'result') {
-				
-		// 	}
-		// }
-		// let model = new ONNXModel("models/dynamic_quat.onnx", [1, 448, 448, 3], [1, 9083]);
-		// let tags = new TagManager("assets/selected_tags.csv");
-
-		// // 模型加载逻辑
-		// initPromise = Promise.all([model.LoadModel(true), tags.LoadTags()]).then((values) => {
-		// 	modelStatus.innerText = `模型加载完毕。初始化用时：${time.loadDuration} 毫秒，热身用时：${time.warmupDuration} 毫秒。`
-		// 	console.log('[Worker] 模型已加载');
-		// })
+		});
 
 		dropArea.addEventListener('click', () => fileInput.click());
 
@@ -266,68 +161,87 @@
 				dropArea.classList.remove('hover');
 			});
 		});
-
+		
+		var dragTime = 0;
+		var currentCount = 0;
+		var targetCount = 0;
 		dropArea.addEventListener('drop', e => {
-			const file = e.dataTransfer.files[0];
-			if (file && file.type.startsWith('image/')) {
+			let files = [...e.dataTransfer.files];
+			console.log("Drop files: ", files);
+
+			previewImg.src = event.target.result;
+			previewImg.style.display = 'block';
+
+			resultsDiv.innerHTML = '';
+			timeTakenDiv.innerText = '';
+			loadingDiv.style.display = 'block';
+
+			dragTime = performance.now();
+			currentCount = 0;
+			targetCount = files.length;
+
+			files.forEach((file) => {
 				handleImage(file);
-			}
+			});
+			// const file = e.dataTransfer.files[0];
+			// if (file && file.type.startsWith('image/')) {
+			// 	handleImage(file);
+			// }
 		});
 
 		fileInput.addEventListener('change', e => {
-			const file = e.target.files[0];
-			if (file) handleImage(file);
+			console.log("Drop files: ", e.target.files);
+
+			previewImg.src = event.target.result;
+			previewImg.style.display = 'block';
+
+			resultsDiv.innerHTML = '';
+			timeTakenDiv.innerText = '';
+			loadingDiv.style.display = 'block';
+
+			dragTime = performance.now();
+			currentCount = 0;
+			targetCount = e.target.files.length;
+
+			e.target.files.forEach((file) => {
+				if (file) {
+					handleImage(file);
+				}
+			});
 		});
 
 		function handleImage(file) {
 			const reader = new FileReader();
 			reader.onload = async function (event) {
-				previewImg.src = event.target.result;
-				previewImg.style.display = 'block';
-
-				resultsDiv.innerHTML = '';
-				timeTakenDiv.innerText = '';
-				loadingDiv.style.display = 'block';
 				const inputTensor = await NewTensorFromImageURL(event.target.result, 448, 448);
 
-				workerGroup.AddInferTask(inputTensor, (e) => {
+				console.log("Add task...");
+				workerGroup.AddInferTask(inputTensor).then((e) => {
 					loadingDiv.style.display = 'none';
 					console.log(e)
 					const result = e.data;
 					const time = e.time;
 
-					let html = '<table><tr><th>标签</th><th>概率</th><th>可视化</th></tr>';
-					for (const item of result) {
-						html += `<tr>
-					<td>${item.tag}</td>
-					<td>${(item.prob * 100).toFixed(2)}%</td>
-					<td><div class="bar" style="width: ${item.prob * 100}%;"></div></td>
-					</tr>`;
+					// let html = '<table><tr><th>标签</th><th>概率</th><th>可视化</th></tr>';
+					// for (const item of result) {
+					// 	html += `<tr>
+					// <td>${item.tag}</td>
+					// <td>${(item.prob * 100).toFixed(2)}%</td>
+					// <td><div class="bar" style="width: ${item.prob * 100}%;"></div></td>
+					// </tr>`;
+					// }
+					// html += '</table>';
+					// resultsDiv.innerHTML = html;
+					// timeTakenDiv.innerText = `推理耗时：${time} 毫秒`;
+					console.log(`耗时 ${time} 毫秒`);
+
+					currentCount = currentCount + 1;
+					if (currentCount === targetCount) {
+						var duration = performance.now() - dragTime;
+						console.log(`${targetCount} 张图片总共耗时 ${duration} 毫秒，平均每张耗时 ${duration / targetCount} 毫秒。`);
+						targetCount = 0;
 					}
-					html += '</table>';
-					resultsDiv.innerHTML = html;
-					timeTakenDiv.innerText = `推理耗时：${time} 毫秒`;
 				});
-				// worker.postMessage({
-				// 	type: "infer",
-				// 	data: inputTensor
-				// })
-				// model.Predict(inputTensor).then((result) => {
-				// 	loadingDiv.style.display = 'none';
-
-				// 	let html = '<table><tr><th>标签</th><th>概率</th><th>可视化</th></tr>';
-				// 	for (const item of result) {
-				// 		html += `<tr>
-				// 	<td>${item.tag}</td>
-				// 	<td>${(item.prob * 100).toFixed(2)}%</td>
-				// 	<td><div class="bar" style="width: ${item.prob * 100}%;"></div></td>
-				// 	</tr>`;
-				// 	}
-				// 	html += '</table>';
-				// 	resultsDiv.innerHTML = html;
-				// 	// timeTakenDiv.innerText = `推理耗时：${time} 毫秒`;
-				// })
-
 			};
 			reader.readAsDataURL(file);
 		}

@@ -1,55 +1,90 @@
 class WorkerGroup {
-	constructor(script_filename, count, initData, initCallback) {
-		this.count = count;
-		this.initCallback = initCallback;
-		this.workers = [];
-		this.workerIsWorking = [];
-		this.workerDoneCallback = [];
-		this.initTimes = [];
-		for (let i = 0; i < this.count; ++i) {
-			const worker = new Worker(script_filename);
-			worker.postMessage({
-				type: 'init',
-				data: initData,
-				worker_id: i,
-			});
-			let that = this;
-			worker.onmessage = (e) => {
-				const {type, data, time, worker_id} = e.data;
-		
-				switch (type) {
-					case 'init':
-						that.initTimes.push(time);
-						if (that.initTimes.length === that.count && that.initCallback!== null) {
-							that.initCallback(that.initTimes);
-						}
-						break;
-					case 'infer':
-						that.workerDoneCallback[worker_id](e.data);
-						that.workerIsWorking[worker_id] = false;
-						that.workerDoneCallback[worker_id] = null;
-						break;
-				}
-			}
-			this.workers.push(worker);
-			this.workerIsWorking.push(false);
-			this.workerDoneCallback.push(null);
-		}
+	constructor(workerUrl, poolSize) {
+		this.workerUrl = workerUrl;
+		this.poolSize = poolSize;
 
+		this.workers = [];
+		this.workerData = [];
+		this.taskQueue = [];
+
+		const that = this;
+		for (let i = 0; i < poolSize; i++) {
+			const worker = new Worker(workerUrl);
+			const workerId = i;
+			worker.onmessage = (e) => that.handleOnMessage(that, workerId, e);
+			this.workers.push(worker);
+			this.workerData.push(null);
+		}
 	}
 
-	AddInferTask(data, callback) {
-		for (let i = 0; i < this.count; ++i) {
-			if (!this.workerIsWorking[i]) {
-				this.workerIsWorking[i] = true;
-				this.workerDoneCallback[i] = callback;
-				this.workers[i].postMessage({
+	GetPoolSize() {
+		return this.poolSize;
+	}
+
+	Init(initData, callback) {
+		this.initCallback = callback;
+		this.workers.forEach((worker) => {
+			worker.postMessage({
+				type: 'init',
+				data: initData
+			})
+		})
+	}
+
+	handleOnMessage(wg, idx, e) {
+		const {type, data, time} = e.data;
+		switch (type) {
+			case 'init':
+				wg.initCallback(time);
+				break;
+			case 'infer':
+				console.log(`Got infer ${idx}`, wg.workerData[idx]);
+				wg.workerData[idx].resolve(e.data);
+				wg.workerData[idx] = null;
+				wg._next();
+				break;
+		}
+	}
+
+	AddInferTask(data) {
+		console.log("Got task");
+		return new Promise((resolve) => {
+			this.taskQueue.push({ 
+				msg: {
 					type: 'infer',
-					data: data,
-				});
-				return;
+					data: data
+				},
+				resolve: resolve
+			});
+			this._next();
+		});
+	}
+
+	getFreeWorker() {
+		for (var i = 0; i < this.workerData.length; i++) {
+			if (this.workerData[i] === null) {
+				return i;
 			}
 		}
-		console.error("no empty slot");
+		return -1;
+	}
+
+	_next() {
+		const freeWorker = this.getFreeWorker();
+		if (this.taskQueue.length === 0 || freeWorker === -1) return;
+
+		const task = this.taskQueue.shift();
+		this.workerData[freeWorker] = task;
+		console.log("Send task");
+		this.workers[freeWorker].postMessage(task.msg);
+	}
+
+	Destroy() {
+		for (const worker of this.workers) {
+			worker.terminate();
+		}
+		this.workers = [];
+		this.freeWorkers = [];
+		this.taskQueue = [];
 	}
 }
